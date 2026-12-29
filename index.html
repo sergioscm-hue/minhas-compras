@@ -98,9 +98,11 @@ const UNITS = ['unidade','kg','litro','pacote','dúzia','caixa','vidro','lata','
 const PH = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>';
 const blank = () => ({ id: null, name: '', cat: 'Hortifruti', unit: 'unidade', photo: '', alts: [] });
 let data = { cats: ['Hortifruti','Mercearia','Laticínios','Carnes','Padaria','Bebidas','Limpeza','Higiene','Outros'], units: [...UNITS], items: [] };
-let tab = 'shop', query = '', draft = blank(), addingCat = false, addingUnit = false, message = '', db = null, bulk = '', bulkMsg = '';
+let tab = 'shop', query = '', draft = blank(), addingCat = false, addingUnit = false, message = '', db = null, bulk = '', bulkMsg = '', findText = '';
 const openAlts = new Set();
 const openCats = new Set();   // categorias abertas na aba Comprar (começam fechadas)
+const plain = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();   // busca sem acentos
+const matches = (i, q) => [i, ...i.alts].some((o) => plain(o.name).includes(q));
 const az = (a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base', numeric: true });
 
 const $ = (s) => document.querySelector(s);
@@ -169,7 +171,7 @@ function receive(config, items) {
   ready = true;
   if (first) return render();
   // atualização vinda do outro aparelho: não desfaz o que está sendo digitado
-  if (tab === 'add' && $('#saved')) { $('#saved').innerHTML = savedList(); return; }
+  if (tab === 'add' && $('#saved')) { $('#saved').innerHTML = savedList(); $('#found').innerHTML = foundList(); return; }
   if (tab === 'shop' && $('#list')) { $('#list').innerHTML = shopList(); return renderBar(); }
   render();
 }
@@ -240,9 +242,9 @@ const altRows = (i) => `<div class="alts">${i.alts.map((a, n) => `<div class="al
 
 function shopList() {
   if (!data.items.length) return '<p class="empty">Nenhum item ainda. Comece pela aba Cadastro.</p>';
-  const q = query.trim().toLowerCase();
+  const q = plain(query);
   const html = [...data.cats].sort(az).map((c) => {
-    const list = data.items.filter((i) => i.cat === c && [i, ...i.alts].some((o) => o.name.toLowerCase().includes(q))).sort((a, b) => az(a.name, b.name));
+    const list = data.items.filter((i) => i.cat === c && matches(i, q)).sort((a, b) => az(a.name, b.name));
     if (!list.length) return '';
     const open = q !== '' || openCats.has(c);   // na busca, mostra o que foi encontrado
     const marked = list.filter((i) => i.checked).length;
@@ -291,12 +293,21 @@ const bulkCard = () => `<section class="card">
     ${bulkMsg ? `<p class="meta" role="status">${esc(bulkMsg)}</p>` : ''}
   </section>`;
 
+const savedRow = (i) => `<div class="row">${thumb(i)}${info(i, i.cat + ' · ' + i.unit + (i.alts.length ? ' · +' + i.alts.length + ' alt.' : ''), 'edit')}<button type="button" class="sq" data-act="edit" data-id="${i.id}" aria-label="Editar ${esc(i.name)}">✎</button><button type="button" class="sq" data-act="remove" data-id="${i.id}" aria-label="Excluir ${esc(i.name)}">✕</button></div>`;
 function savedList() {
-  return `<h2>Itens cadastrados (${data.items.length})</h2>${data.items.map((i) => `<div class="row">${thumb(i)}${info(i, i.cat + ' · ' + i.unit + (i.alts.length ? ' · +' + i.alts.length + ' alt.' : ''), 'edit')}<button type="button" class="sq" data-act="edit" data-id="${i.id}" aria-label="Editar ${esc(i.name)}">✎</button><button type="button" class="sq" data-act="remove" data-id="${i.id}" aria-label="Excluir ${esc(i.name)}">✕</button></div>`).join('')}`;
+  return `<h2>Itens cadastrados (${data.items.length})</h2>${data.items.map(savedRow).join('')}`;
+}
+
+/* busca para editar: os resultados aparecem logo abaixo do campo, no topo */
+function foundList() {
+  const q = plain(findText);
+  if (!q) return '';
+  const list = data.items.filter((i) => matches(i, q)).sort((a, b) => az(a.name, b.name));
+  return list.length ? list.map(savedRow).join('') : '<p class="empty" style="margin:8px 0">Nenhum item encontrado.</p>';
 }
 
 function addView() {
-  return `${shared ? '' : shareCard()}<section class="card">
+  return `<input type="search" id="find" class="field" placeholder="Buscar item para editar" aria-label="Buscar item para editar" value="${esc(findText)}" autocomplete="off"><div id="found" style="display:flex;flex-direction:column;gap:8px">${foundList()}</div>${shared ? '' : shareCard()}<section class="card">
     <h2>${draft.id ? 'Editar item' : 'Novo item'}</h2>
     <div style="display:flex;gap:12px;align-items:flex-end">
       <label class="photo">${draft.photo ? `<img src="${esc(draft.photo)}" alt="Foto escolhida">` : '+ Foto'}<input type="file" data-photo="main" accept="image/*" aria-label="Escolher foto do item"></label>
@@ -489,7 +500,7 @@ $('#view').addEventListener('click', (e) => {
   if (act === 'save') saveItem();
   if (act === 'bulk') addBulk();
   if (act === 'cancel') { draft = blank(); message = ''; }
-  if (act === 'edit') { draft = { ...i, alts: i.alts.map((a) => ({ ...a })) }; message = ''; }
+  if (act === 'edit') { findText = ''; draft = { ...i, alts: i.alts.map((a) => ({ ...a })) }; message = ''; }
   if (act === 'remove') {
     if (!confirm('Excluir ' + i.name + '?' + (shared ? ' Vale para os dois celulares.' : ''))) return;
     data.items = data.items.filter((x) => x !== i);
@@ -513,12 +524,13 @@ $('#view').addEventListener('input', (e) => {
   if (e.target.id === 'name') draft.name = e.target.value;
   if (e.target.id === 'bulk') bulk = e.target.value;
   if (e.target.dataset.altname) draft.alts[Number(e.target.dataset.altname)].name = e.target.value;
+  if (e.target.id === 'find') { findText = e.target.value; $('#found').innerHTML = foundList(); }
   if (e.target.id === 'q') { query = e.target.value; $('#list').innerHTML = shopList(); }
 });
 document.querySelector('nav').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  tab = b.dataset.tab; message = ''; bulkMsg = ''; $('#view').scrollTop = 0; render(); $('#view').scrollTop = 0;
+  tab = b.dataset.tab; message = ''; bulkMsg = ''; findText = ''; $('#view').scrollTop = 0; render(); $('#view').scrollTop = 0;
 });
 $('#barBtn').addEventListener('click', () => {
   if (tab === 'shop') { if (!confirm(shared ? 'Limpar toda a lista, nos dois celulares?' : 'Limpar toda a lista?')) return; data.items.forEach(reset); }
