@@ -60,6 +60,11 @@ nav button[aria-pressed="true"]{color:#FF7A00;border-top-color:#FF7A00}
 #zoom img{width:100%;height:100%;object-fit:cover}
 #zoom figcaption{position:absolute;left:0;right:0;bottom:0;padding:12px 16px;background:#000;font-weight:700}
 #zoom button{position:absolute;top:10px;right:10px;width:44px;height:44px;border:0;border-radius:22px;background:#FF7A00;color:#111;font-size:24px}
+.alts{display:flex;flex-direction:column;gap:6px;margin:4px 0 0 28px;padding-left:10px;border-left:2px solid #FF7A00}
+.alt{display:flex;align-items:center;gap:8px;padding:4px 8px;border-radius:12px;background:#161616}
+.alt .nm{font-size:15px}
+.more{min-height:44px;margin-left:28px;padding:0 10px;border:0;background:none;color:#FF9A3D;font-size:14px;font-weight:600;text-align:left}
+.altform{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid #383838;border-radius:12px}
 </style>
 </head>
 <body>
@@ -79,9 +84,10 @@ nav button[aria-pressed="true"]{color:#FF7A00;border-top-color:#FF7A00}
 'use strict';
 const UNITS = ['unidade','kg','litro','pacote','dúzia','caixa','vidro','lata','pote'];
 const PH = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>';
-const blank = () => ({ id: null, name: '', cat: 'Hortifruti', unit: 'unidade', photo: '' });
+const blank = () => ({ id: null, name: '', cat: 'Hortifruti', unit: 'unidade', photo: '', alts: [] });
 let data = { cats: ['Hortifruti','Mercearia','Laticínios','Carnes','Padaria','Bebidas','Limpeza','Higiene','Outros'], units: [...UNITS], items: [] };
 let tab = 'shop', query = '', draft = blank(), addingCat = false, addingUnit = false, message = '', db = null;
+const openAlts = new Set();
 
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -116,13 +122,16 @@ const thumb = (i) => `<button type="button" class="thumb" data-act="zoom" data-i
 const info = (i, meta, act) => `<button type="button" class="info" data-act="${act}" data-id="${i.id}"><span class="nm">${esc(i.name)}</span><span class="meta">${esc(meta)}</span></button>`;
 const check = (i, on, act, label) => `<label class="chk"><input type="checkbox" data-act="${act}" data-id="${i.id}" ${on ? 'checked' : ''} aria-label="${label} ${esc(i.name)}"></label>`;
 
+/* alternativas, em ordem de preferência (a preferida é o próprio item) */
+const altRows = (i) => `<div class="alts">${i.alts.map((a, n) => `<div class="alt"><button type="button" class="thumb" data-act="zoom" data-id="${i.id}" data-alt="${n}" aria-label="Ampliar foto de ${esc(a.name)}">${a.photo ? `<img src="${esc(a.photo)}" alt="">` : PH}</button><span class="info"><span class="nm">${esc(a.name)}</span><span class="meta">${n + 2}ª opção</span></span></div>`).join('')}</div>`;
+
 function shopList() {
   if (!data.items.length) return '<p class="empty">Nenhum item ainda. Comece pela aba Cadastro.</p>';
   const q = query.trim().toLowerCase();
   const html = data.cats.map((c) => {
-    const list = data.items.filter((i) => i.cat === c && i.name.toLowerCase().includes(q));
+    const list = data.items.filter((i) => i.cat === c && [i, ...i.alts].some((o) => o.name.toLowerCase().includes(q)));
     if (!list.length) return '';
-    return `<h2>${esc(c)}</h2>` + list.map((i) => `<div class="row ${i.checked ? 'on' : ''}">${check(i, i.checked, 'toggle', 'Incluir')}${thumb(i)}${info(i, i.unit, 'toggle')}${i.checked ? `<button type="button" class="sq" data-act="less" data-id="${i.id}" aria-label="Diminuir quantidade">−</button><span class="qty">${i.qty}</span><button type="button" class="sq or" data-act="more" data-id="${i.id}" aria-label="Aumentar quantidade">+</button>` : ''}</div>`).join('');
+    return `<h2>${esc(c)}</h2>` + list.map((i) => `<div><div class="row ${i.checked ? 'on' : ''}">${check(i, i.checked, 'toggle', 'Incluir')}${thumb(i)}${info(i, i.unit, 'toggle')}${i.checked ? `<button type="button" class="sq" data-act="less" data-id="${i.id}" aria-label="Diminuir quantidade">−</button><span class="qty">${i.qty}</span><button type="button" class="sq or" data-act="more" data-id="${i.id}" aria-label="Aumentar quantidade">+</button>` : ''}</div>${i.alts.length ? `<button type="button" class="more" data-act="alts" data-id="${i.id}" aria-expanded="${openAlts.has(i.id)}">${openAlts.has(i.id) ? '▾' : '▸'} ${i.alts.length === 1 ? '1 alternativa' : i.alts.length + ' alternativas'}</button>${openAlts.has(i.id) ? altRows(i) : ''}` : ''}</div>`).join('');
   }).join('');
   return html || '<p class="empty">Nenhum item encontrado.</p>';
 }
@@ -133,7 +142,7 @@ function marketList() {
   return [['Falta pegar', false], ['No carrinho', true]].map(([title, done]) => {
     const part = list.filter((i) => i.bought === done);
     if (!part.length) return '';
-    return `<h2>${title}</h2>` + part.map((i) => `<div class="row ${done ? 'done' : ''}">${check(i, done, 'buy', 'Comprado:')}${thumb(i)}${info(i, i.qty + ' × ' + i.unit, 'buy')}</div>`).join('');
+    return `<h2>${title}</h2>` + part.map((i) => `<div><div class="row ${done ? 'done' : ''}">${check(i, done, 'buy', 'Comprado:')}${thumb(i)}${info(i, i.qty + ' × ' + i.unit, 'buy')}</div>${!done && i.alts.length ? altRows(i) : ''}</div>`).join('');
   }).join('');
 }
 
@@ -141,10 +150,19 @@ function addView() {
   return `<section class="card">
     <h2>${draft.id ? 'Editar item' : 'Novo item'}</h2>
     <div style="display:flex;gap:12px;align-items:flex-end">
-      <label class="photo">${draft.photo ? `<img src="${esc(draft.photo)}" alt="Foto escolhida">` : '+ Foto'}<input type="file" id="photo" accept="image/*" aria-label="Escolher foto do item"></label>
-      <label class="lbl">Nome do item<input type="text" id="name" class="field" placeholder="Ex.: Banana prata" value="${esc(draft.name)}" autocomplete="off"></label>
+      <label class="photo">${draft.photo ? `<img src="${esc(draft.photo)}" alt="Foto escolhida">` : '+ Foto'}<input type="file" data-photo="main" accept="image/*" aria-label="Escolher foto do item"></label>
+      <label class="lbl">Nome do item<input type="text" id="name" class="field" placeholder="Ex.: Manteiga (marca preferida)" value="${esc(draft.name)}" autocomplete="off"></label>
     </div>
     ${draft.photo ? '<button type="button" class="ghost" style="flex:none" data-act="nophoto">Remover foto</button>' : ''}
+    <span class="meta">Alternativas, se faltar a preferida (até 2)</span>
+    ${draft.alts.map((a, n) => `<div class="altform">
+      <div style="display:flex;gap:12px;align-items:flex-end">
+        <label class="photo">${a.photo ? `<img src="${esc(a.photo)}" alt="Foto escolhida">` : '+ Foto'}<input type="file" data-photo="${n}" accept="image/*" aria-label="Escolher foto da ${n + 2}ª opção"></label>
+        <label class="lbl">${n + 2}ª opção<input type="text" class="field" data-altname="${n}" placeholder="Nome ou marca" value="${esc(a.name)}" autocomplete="off"></label>
+      </div>
+      <div style="display:flex;gap:8px"><button type="button" class="ghost" data-act="up" data-id="${n}">↑ Subir preferência</button><button type="button" class="ghost" data-act="delalt" data-id="${n}">Remover</button></div>
+    </div>`).join('')}
+    ${draft.alts.length < 2 ? '<button type="button" class="chip new" data-act="addalt">+ Adicionar alternativa</button>' : ''}
     <span class="meta">Categoria</span>
     <div class="chips">${data.cats.map((c, n) => `<button type="button" class="chip ${draft.cat === c ? 'on' : ''}" data-act="cat" data-id="${n}" aria-pressed="${draft.cat === c}">${esc(c)}</button>`).join('')}<button type="button" class="chip new" data-act="newcat">+ Nova categoria</button></div>
     ${addingCat ? '<div style="display:flex;gap:8px"><input type="text" id="catName" class="field" placeholder="Ex.: Pet shop" aria-label="Nome da nova categoria"><button type="button" class="main-btn" style="padding:0 16px" data-act="addcat">Criar</button></div>' : ''}
@@ -156,7 +174,7 @@ function addView() {
     ${message ? `<p id="msg" role="status">${esc(message)}</p>` : ''}
   </section>
   <h2>Itens cadastrados (${data.items.length})</h2>
-  ${data.items.map((i) => `<div class="row">${thumb(i)}${info(i, i.cat + ' · ' + i.unit, 'edit')}<button type="button" class="sq" data-act="edit" data-id="${i.id}" aria-label="Editar ${esc(i.name)}">✎</button><button type="button" class="sq" data-act="remove" data-id="${i.id}" aria-label="Excluir ${esc(i.name)}">✕</button></div>`).join('')}
+  ${data.items.map((i) => `<div class="row">${thumb(i)}${info(i, i.cat + ' · ' + i.unit + (i.alts.length ? ' · +' + i.alts.length + ' alt.' : ''), 'edit')}<button type="button" class="sq" data-act="edit" data-id="${i.id}" aria-label="Editar ${esc(i.name)}">✎</button><button type="button" class="sq" data-act="remove" data-id="${i.id}" aria-label="Excluir ${esc(i.name)}">✕</button></div>`).join('')}
   <h2>Cópia de segurança</h2>
   <div style="display:flex;gap:8px"><button type="button" class="ghost" data-act="export">Exportar</button><label class="ghost">Importar<input type="file" id="import" accept=".json,application/json" hidden></label></div>`;
 }
@@ -207,13 +225,16 @@ function addUnit() {
 /* completa dados gravados por versões anteriores, que não tinham lista de unidades */
 function withUnits(d) {
   d.units = [...new Set([...UNITS, ...(d.units || []).map(String), ...d.items.map((i) => i.unit)])];
+  d.items.forEach((i) => { i.alts = i.alts || []; });
   return d;
 }
 
 function saveItem() {
   const name = draft.name.trim();
   if (!name) { message = 'Digite o nome do item.'; return; }
-  const fields = { name, cat: draft.cat, unit: draft.unit, photo: draft.photo };
+  const alts = draft.alts.map((a) => ({ name: a.name.trim(), photo: a.photo })).filter((a) => a.name || a.photo);
+  if (alts.some((a) => !a.name)) { message = 'Dê um nome a cada alternativa.'; return; }
+  const fields = { name, cat: draft.cat, unit: draft.unit, photo: draft.photo, alts };
   if (draft.id) Object.assign(find(draft.id), fields);
   else data.items.push({ id: Date.now(), qty: 1, checked: false, bought: false, ...fields });
   message = name + (draft.id ? ' atualizado.' : ' cadastrado.');
@@ -239,7 +260,8 @@ function importData(file) {
       items: d.items.map((i, n) => ({
         id: Number(i.id) || Date.now() + n, name: String(i.name), cat: String(i.cat), unit: String(i.unit),
         photo: /^data:image\//.test(i.photo) ? i.photo : '', qty: Math.max(1, parseInt(i.qty, 10) || 1),
-        checked: !!i.checked, bought: !!i.bought
+        checked: !!i.checked, bought: !!i.bought,
+        alts: (Array.isArray(i.alts) ? i.alts : []).slice(0, 2).map((a) => ({ name: String(a.name), photo: /^data:image\//.test(a.photo) ? a.photo : '' }))
       }))
     };
     withUnits(data); draft = blank(); save(); message = 'Cópia importada.'; render();
@@ -247,13 +269,14 @@ function importData(file) {
 }
 
 /* reduz a foto para um quadrado de até 800 px, para ocupar pouco espaço */
-function readPhoto(file) {
+function readPhoto(file, slot) {
+  const target = slot === 'main' ? draft : draft.alts[Number(slot)];
   const img = new Image(), url = URL.createObjectURL(file);
   img.onload = () => {
     const side = Math.min(img.width, img.height), size = Math.min(800, side);
     const c = document.createElement('canvas'); c.width = c.height = size;
     c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
-    draft.photo = c.toDataURL('image/jpeg', 0.82);
+    target.photo = c.toDataURL('image/jpeg', 0.82);
     URL.revokeObjectURL(url); render();
   };
   img.onerror = () => { URL.revokeObjectURL(url); alert('Não foi possível abrir essa imagem.'); };
@@ -264,7 +287,15 @@ $('#view').addEventListener('click', (e) => {
   const el = e.target.closest('button[data-act]');
   if (!el) return;
   const act = el.dataset.act, i = find(Number(el.dataset.id));
-  if (act === 'zoom') return openZoom(i);
+  if (act === 'zoom') return openZoom(el.dataset.alt ? i.alts[Number(el.dataset.alt)] : i);
+  if (act === 'alts') openAlts.has(i.id) ? openAlts.delete(i.id) : openAlts.add(i.id);
+  if (act === 'addalt') draft.alts.push({ name: '', photo: '' });
+  if (act === 'delalt') draft.alts.splice(Number(el.dataset.id), 1);
+  if (act === 'up') {
+    const n = Number(el.dataset.id), a = draft.alts[n], above = n ? draft.alts[n - 1] : draft;
+    [a.name, above.name] = [above.name, a.name];
+    [a.photo, above.photo] = [above.photo, a.photo];
+  }
   if (act === 'export') return exportData();
   if (act === 'toggle') { i.checked = !i.checked; i.bought = false; save(); }
   if (act === 'buy') { i.bought = !i.bought; save(); }
@@ -279,7 +310,7 @@ $('#view').addEventListener('click', (e) => {
   if (act === 'nophoto') draft.photo = '';
   if (act === 'save') saveItem();
   if (act === 'cancel') { draft = blank(); message = ''; }
-  if (act === 'edit') { draft = { ...i }; message = ''; }
+  if (act === 'edit') { draft = { ...i, alts: i.alts.map((a) => ({ ...a })) }; message = ''; }
   if (act === 'remove') {
     if (!confirm('Excluir ' + i.name + '?')) return;
     data.items = data.items.filter((x) => x !== i);
@@ -296,11 +327,12 @@ $('#view').addEventListener('change', (e) => {
     if (t.dataset.act === 'toggle') { i.checked = t.checked; i.bought = false; } else i.bought = t.checked;
     save(); render();
   }
-  if (t.id === 'photo' && t.files[0]) readPhoto(t.files[0]);
+  if (t.dataset.photo && t.files[0]) readPhoto(t.files[0], t.dataset.photo);
   if (t.id === 'import' && t.files[0]) importData(t.files[0]);
 });
 $('#view').addEventListener('input', (e) => {
   if (e.target.id === 'name') draft.name = e.target.value;
+  if (e.target.dataset.altname) draft.alts[Number(e.target.dataset.altname)].name = e.target.value;
   if (e.target.id === 'q') { query = e.target.value; $('#list').innerHTML = shopList(); }
 });
 document.querySelector('nav').addEventListener('click', (e) => {
