@@ -87,7 +87,7 @@ const UNITS = ['unidade','kg','litro','pacote','dúzia','caixa','vidro','lata','
 const PH = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>';
 const blank = () => ({ id: null, name: '', cat: 'Hortifruti', unit: 'unidade', photo: '', alts: [] });
 let data = { cats: ['Hortifruti','Mercearia','Laticínios','Carnes','Padaria','Bebidas','Limpeza','Higiene','Outros'], units: [...UNITS], items: [] };
-let tab = 'shop', query = '', draft = blank(), addingCat = false, addingUnit = false, message = '', db = null;
+let tab = 'shop', query = '', draft = blank(), addingCat = false, addingUnit = false, message = '', db = null, bulk = '', bulkMsg = '';
 const openAlts = new Set();
 
 const $ = (s) => document.querySelector(s);
@@ -246,6 +246,35 @@ function marketList() {
   }).join('');
 }
 
+/* cadastro de vários itens: um por linha, para completar depois */
+const PENDING = 'A classificar';
+function addBulk() {
+  const known = new Set(data.items.map((i) => i.name.toLowerCase()));
+  let added = 0, repeated = 0;
+  bulk.split('\n').forEach((line) => {
+    // tira marcadores do bloco de notas: -, •, *, ☐, [ ], "1." ou "1)"
+    const name = line.replace(/^\s*(?:[-–—*•·◦▪☐☑✓✔]\s*|\[[ xX]?\]\s*|\d{1,3}[.)](?!\d)\s*)+/, '').replace(/[;,]\s*$/, '').trim();
+    if (!name) return;
+    if (known.has(name.toLowerCase())) return void repeated++;
+    known.add(name.toLowerCase());
+    data.items.push({ id: Date.now() + added, name, cat: PENDING, unit: 'unidade', photo: '', alts: [], qty: 1, checked: false, bought: false });
+    added++;
+  });
+  if (!added) { bulkMsg = repeated ? 'Todos esses itens já estão cadastrados.' : 'Cole a lista, com um item por linha.'; return; }
+  if (!data.cats.includes(PENDING)) data.cats.push(PENDING);
+  bulk = '';
+  bulkMsg = added + ' item(ns) cadastrado(s) em "' + PENDING + '".' + (repeated ? ' Repetidos ignorados: ' + repeated + '.' : '');
+  save();
+}
+
+const bulkCard = () => `<section class="card">
+    <h2>Adicionar vários de uma vez</h2>
+    <span class="meta">Cole a lista, com um item por linha. Categoria e foto podem ser ajustadas depois.</span>
+    <textarea id="bulk" class="field" rows="6" style="height:auto;padding:10px 12px;resize:vertical" aria-label="Lista de itens" placeholder="Arroz&#10;Feijão&#10;Café">${esc(bulk)}</textarea>
+    <button type="button" class="main-btn" data-act="bulk">Adicionar lista</button>
+    ${bulkMsg ? `<p class="meta" role="status">${esc(bulkMsg)}</p>` : ''}
+  </section>`;
+
 function savedList() {
   return `<h2>Itens cadastrados (${data.items.length})</h2>${data.items.map((i) => `<div class="row">${thumb(i)}${info(i, i.cat + ' · ' + i.unit + (i.alts.length ? ' · +' + i.alts.length + ' alt.' : ''), 'edit')}<button type="button" class="sq" data-act="edit" data-id="${i.id}" aria-label="Editar ${esc(i.name)}">✎</button><button type="button" class="sq" data-act="remove" data-id="${i.id}" aria-label="Excluir ${esc(i.name)}">✕</button></div>`).join('')}`;
 }
@@ -277,6 +306,7 @@ function addView() {
     ${draft.id ? '<button type="button" class="ghost" style="flex:none" data-act="cancel">Cancelar edição</button>' : ''}
     ${message ? `<p id="msg" role="status">${esc(message)}</p>` : ''}
   </section>
+  ${bulkCard()}
   <div id="saved" style="display:flex;flex-direction:column;gap:8px">${savedList()}</div>
   <h2>Cópia de segurança</h2>
   <div style="display:flex;gap:8px"><button type="button" class="ghost" data-act="export">Exportar</button><label class="ghost">Importar<input type="file" id="import" accept=".json,application/json" hidden></label></div>${shared ? shareCard() : ''}`;
@@ -440,6 +470,7 @@ $('#view').addEventListener('click', (e) => {
   if (act === 'addunit') addUnit();
   if (act === 'nophoto') draft.photo = '';
   if (act === 'save') saveItem();
+  if (act === 'bulk') addBulk();
   if (act === 'cancel') { draft = blank(); message = ''; }
   if (act === 'edit') { draft = { ...i, alts: i.alts.map((a) => ({ ...a })) }; message = ''; }
   if (act === 'remove') {
@@ -463,13 +494,14 @@ $('#view').addEventListener('change', (e) => {
 });
 $('#view').addEventListener('input', (e) => {
   if (e.target.id === 'name') draft.name = e.target.value;
+  if (e.target.id === 'bulk') bulk = e.target.value;
   if (e.target.dataset.altname) draft.alts[Number(e.target.dataset.altname)].name = e.target.value;
   if (e.target.id === 'q') { query = e.target.value; $('#list').innerHTML = shopList(); }
 });
 document.querySelector('nav').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  tab = b.dataset.tab; message = ''; $('#view').scrollTop = 0; render(); $('#view').scrollTop = 0;
+  tab = b.dataset.tab; message = ''; bulkMsg = ''; $('#view').scrollTop = 0; render(); $('#view').scrollTop = 0;
 });
 $('#barBtn').addEventListener('click', () => {
   if (tab === 'shop') { if (!confirm(shared ? 'Limpar toda a lista, nos dois celulares?' : 'Limpar toda a lista?')) return; data.items.forEach(reset); }
