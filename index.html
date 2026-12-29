@@ -76,6 +76,7 @@ nav button[aria-pressed="true"]{color:var(--strong);border-top-color:#FF7A00}
 .badge{padding:2px 8px;border-radius:10px;background:#FF7A00;color:#111;font-size:12px;font-weight:700;white-space:nowrap}
 .cathead .meta{white-space:nowrap}
 .newin{min-height:44px;border:1px dashed #FF7A00;border-radius:14px;background:none;color:var(--strong);font-size:14px;font-weight:600}
+.dept{display:flex;justify-content:space-between;gap:12px;margin-top:10px;padding:0 0 6px;border-bottom:2px solid #FF7A00;font-size:16px}
 </style>
 </head>
 <body>
@@ -88,7 +89,7 @@ nav button[aria-pressed="true"]{color:var(--strong);border-top-color:#FF7A00}
 <div id="bar" hidden><strong id="barText"></strong><button type="button" id="barBtn"></button></div>
 <nav aria-label="Abas">
   <button type="button" data-tab="shop"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 4h2l2.5 11h10L20 7H6"/><circle cx="9" cy="19" r="1.5"/><circle cx="17" cy="19" r="1.5"/></svg>Comprar</button>
-  <button type="button" data-tab="market"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>No mercado</button>
+  <button type="button" data-tab="market"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12l3 3 5-6"/></svg>Compras</button>
   <button type="button" data-tab="add"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Cadastro</button>
 </nav>
 <div id="zoom" hidden role="dialog" aria-modal="true"></div>
@@ -171,6 +172,7 @@ function receive(config, items) {
   const first = !ready;
   ready = true;
   fixPenca();
+  addDeptCats();
   if (first) return render();
   // atualização vinda do outro aparelho: não desfaz o que está sendo digitado
   if (tab === 'add' && $('#saved')) { $('#saved').innerHTML = savedList(); $('#found').innerHTML = foundList(); return; }
@@ -256,14 +258,27 @@ function shopList() {
   return html || '<p class="empty">Nenhum item encontrado.</p>';
 }
 
+/* aba Compras: separada por tipo de loja, na ordem Mercado, Farmácia, Ferragem */
+const DEPTS = ['Mercado', 'Farmácia', 'Ferragem'];
+const dept = (i) => (plain(i.cat).startsWith('farmacia') ? 'Farmácia' : plain(i.cat).startsWith('ferrage') ? 'Ferragem' : 'Mercado');
 function marketList() {
   const list = data.items.filter((i) => i.checked);
   if (!list.length) return '<p class="empty">Sua lista está vazia. Marque itens na aba Comprar.</p>';
-  return [['Falta pegar', false], ['No carrinho', true]].map(([title, done]) => {
-    const part = list.filter((i) => i.bought === done);
-    if (!part.length) return '';
-    return `<h2>${title}</h2>` + part.map((i) => `<div><div class="row ${done ? 'done' : ''}">${check(i, done, 'buy', 'Comprado:')}${thumb(i)}${info(i, i.qty + ' × ' + i.unit, 'buy')}</div>${!done && i.alts.length ? altRows(i) : ''}</div>`).join('');
+  const row = (i) => `<div><div class="row ${i.bought ? 'done' : ''}">${check(i, i.bought, 'buy', 'Comprado:')}${thumb(i)}${info(i, i.qty + ' × ' + i.unit, 'buy')}</div>${!i.bought && i.alts.length ? altRows(i) : ''}</div>`;
+  return DEPTS.map((d) => {
+    const mine = list.filter((i) => dept(i) === d);
+    if (!mine.length) return '';
+    const done = mine.filter((i) => i.bought);
+    return `<h2 class="dept"><span>${d}</span><span>${done.length} de ${mine.length}</span></h2>` + mine.filter((i) => !i.bought).map(row).join('') + (done.length ? `<span class="meta">No carrinho</span>` + done.map(row).join('') : '');
   }).join('');
+}
+
+/* cria as categorias Farmácia e Ferragem, se ainda não existirem */
+function addDeptCats() {
+  const missing = ['Farmácia', 'Ferragem'].filter((n) => !data.cats.some((c) => plain(c).startsWith(plain(n).slice(0, 7))));
+  if (!missing.length) return;
+  data.cats.push(...missing);
+  save();
 }
 
 /* cadastro de vários itens: um por linha, para completar depois */
@@ -569,7 +584,7 @@ $('#theme').addEventListener('click', () => setTheme(!document.documentElement.d
 setTheme(document.documentElement.dataset.theme === 'light');
 
 (async () => {
-  try { db = await openDb(); data = withUnits((await load()) || data); if (!shared) fixPenca(); }
+  try { db = await openDb(); data = withUnits((await load()) || data); if (!shared) { fixPenca(); addDeptCats(); } }
   catch (e) { alert('Este navegador não permitiu gravar dados no aparelho.'); }
   render();
   window.Cloud?.onUser(onUser);
