@@ -80,6 +80,7 @@ nav button[aria-pressed="true"]{color:#FF7A00;border-top-color:#FF7A00}
   <button type="button" data-tab="add"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Cadastro</button>
 </nav>
 <div id="zoom" hidden role="dialog" aria-modal="true"></div>
+<script src="cloud.js"></script>
 <script>
 'use strict';
 const UNITS = ['unidade','kg','litro','pacote','dúzia','caixa','vidro','lata','pote'];
@@ -110,12 +111,111 @@ function load() {
   });
 }
 function save() {
+  if (shared) push();
+  store(data, 'data');
+}
+function store(value, key) {
   const warn = () => alert('Não foi possível gravar no aparelho. Verifique o espaço disponível.');
   if (!db) return warn();
   const t = db.transaction('kv', 'readwrite');
-  t.objectStore('kv').put(data, 'data');
+  t.objectStore('kv').put(value, key);
   t.onabort = t.onerror = warn;
 }
+
+/* lista compartilhada (Firebase) */
+const SHARED = 'compras-shared';
+let shared = localStorage.getItem(SHARED) === '1';   // este aparelho já entrou na lista comum
+let user, ready = false, joining = false, stop = null, shadow = null, shareMsg = '';
+const copy = (o) => JSON.parse(JSON.stringify(o));
+const cloudFail = (e) => { if (e && e.code !== 'not-found') alert('Não foi possível gravar na lista compartilhada (' + (e.code || e.message) + ').'); };
+
+/* envia só o que mudou desde a última versão conhecida */
+function push() {
+  if (!ready) return;
+  const old = new Map(shadow.items.map((i) => [i.id, i]));
+  data.items.forEach((i) => {
+    const o = old.get(i.id);
+    old.delete(i.id);
+    if (!o) return void window.Cloud.setItem(copy(i)).catch(cloudFail);
+    const changed = Object.fromEntries(Object.entries(i).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify(o[k])));
+    if (Object.keys(changed).length) window.Cloud.updateItem(i.id, copy(changed)).catch(cloudFail);
+  });
+  old.forEach((o) => window.Cloud.deleteItem(o.id).catch(cloudFail));
+  const cats = data.cats.filter((c) => !shadow.cats.includes(c)), units = data.units.filter((u) => !shadow.units.includes(u));
+  if (cats.length || units.length) window.Cloud.addConfig(cats, units).catch(cloudFail);
+  shadow = copy(data);
+}
+
+function receive(config, items) {
+  const list = items.filter((i) => i.name).sort((a, b) => a.id - b.id);
+  const cats = [...new Set([...(config.cats || data.cats), ...list.map((i) => i.cat)])];
+  data = withUnits({ cats, units: config.units || [], items: copy(list) });
+  shadow = copy(data);
+  store(data, 'data');   // cópia no aparelho
+  const first = !ready;
+  ready = true;
+  if (first) return render();
+  // atualização vinda do outro aparelho: não desfaz o que está sendo digitado
+  if (tab === 'add' && $('#saved')) { $('#saved').innerHTML = savedList(); return; }
+  if (tab === 'shop' && $('#list')) { $('#list').innerHTML = shopList(); return renderBar(); }
+  render();
+}
+
+function listen() {
+  if (stop) stop();
+  stop = window.Cloud.watch(receive, (e) => {
+    ready = false; shareMsg = denied(e); render();
+  });
+}
+const denied = (e) => e && e.code === 'permission-denied'
+  ? 'Este e-mail não está autorizado. Confira o endereço nas regras do Firestore (letras minúsculas) e se elas foram publicadas.'
+  : 'Não foi possível conectar (' + ((e && (e.code || e.message)) || 'erro') + ').';
+
+/* primeira entrada deste aparelho: confirma o acesso e envia o que já estava cadastrado */
+async function join() {
+  if (joining) return;
+  joining = true; message = ''; shareMsg = 'Conectando…'; render();
+  try {
+    const remote = await window.Cloud.fetch();
+    store(copy(data), 'antes-de-compartilhar');
+    const ids = new Set(remote.items.map((i) => i.id));
+    const names = new Set(remote.items.map((i) => String(i.name).toLowerCase()));
+    const mine = data.items.filter((i) => !ids.has(i.id) && !names.has(i.name.toLowerCase()));
+    for (const i of mine) for (const o of [i, ...i.alts]) o.photo = await shrink(o.photo);
+    mine.forEach((i) => window.Cloud.setItem(copy(i)).catch(cloudFail));
+    window.Cloud.addConfig(data.cats, data.units).catch(cloudFail);
+    const skipped = data.items.filter((i) => !ids.has(i.id) && names.has(i.name.toLowerCase())).length;
+    shared = true; localStorage.setItem(SHARED, '1');
+    shareMsg = mine.length + ' item(ns) deste aparelho enviado(s).' + (skipped ? ' ' + skipped + ' já existia(m) com o mesmo nome.' : '');
+    listen();
+  } catch (e) {
+    shareMsg = denied(e);
+  }
+  joining = false; render();
+}
+
+async function login() {
+  try { await window.Cloud.login(); }
+  catch (e) {
+    if (e.code !== 'auth/popup-closed-by-user' && e.code !== 'auth/cancelled-popup-request') shareMsg = 'Não foi possível entrar (' + (e.code || e.message) + ').';
+    render();
+  }
+}
+
+function onUser(u) {
+  user = u;
+  if (!u) { if (stop) stop(); stop = null; ready = false; }
+  else if (shared) listen();
+  else return void join();
+  render();
+}
+
+const shareCard = () => !window.Cloud ? '' : `<section class="card">
+    <h2>Compartilhar a lista</h2>
+    <span class="meta">${user ? 'Conectado como ' + esc(user.email) : 'Entre com sua conta Google para usar a mesma lista em mais de um celular.'}</span>
+    ${user ? `${shared ? '' : '<button type="button" class="main-btn" data-act="join">Tentar novamente</button>'}<button type="button" class="ghost" style="flex:none" data-act="logout">Sair da conta</button>` : '<button type="button" class="main-btn" data-act="login">Entrar com Google</button>'}
+    ${shareMsg ? `<p id="msg" role="status">${esc(shareMsg)}</p>` : ''}
+  </section>`;
 
 /* telas */
 const thumb = (i) => `<button type="button" class="thumb" data-act="zoom" data-id="${i.id}" aria-label="Ampliar foto de ${esc(i.name)}">${i.photo ? `<img src="${esc(i.photo)}" alt="">` : PH}</button>`;
@@ -146,8 +246,12 @@ function marketList() {
   }).join('');
 }
 
+function savedList() {
+  return `<h2>Itens cadastrados (${data.items.length})</h2>${data.items.map((i) => `<div class="row">${thumb(i)}${info(i, i.cat + ' · ' + i.unit + (i.alts.length ? ' · +' + i.alts.length + ' alt.' : ''), 'edit')}<button type="button" class="sq" data-act="edit" data-id="${i.id}" aria-label="Editar ${esc(i.name)}">✎</button><button type="button" class="sq" data-act="remove" data-id="${i.id}" aria-label="Excluir ${esc(i.name)}">✕</button></div>`).join('')}`;
+}
+
 function addView() {
-  return `<section class="card">
+  return `${shared ? '' : shareCard()}<section class="card">
     <h2>${draft.id ? 'Editar item' : 'Novo item'}</h2>
     <div style="display:flex;gap:12px;align-items:flex-end">
       <label class="photo">${draft.photo ? `<img src="${esc(draft.photo)}" alt="Foto escolhida">` : '+ Foto'}<input type="file" data-photo="main" accept="image/*" aria-label="Escolher foto do item"></label>
@@ -173,10 +277,9 @@ function addView() {
     ${draft.id ? '<button type="button" class="ghost" style="flex:none" data-act="cancel">Cancelar edição</button>' : ''}
     ${message ? `<p id="msg" role="status">${esc(message)}</p>` : ''}
   </section>
-  <h2>Itens cadastrados (${data.items.length})</h2>
-  ${data.items.map((i) => `<div class="row">${thumb(i)}${info(i, i.cat + ' · ' + i.unit + (i.alts.length ? ' · +' + i.alts.length + ' alt.' : ''), 'edit')}<button type="button" class="sq" data-act="edit" data-id="${i.id}" aria-label="Editar ${esc(i.name)}">✎</button><button type="button" class="sq" data-act="remove" data-id="${i.id}" aria-label="Excluir ${esc(i.name)}">✕</button></div>`).join('')}
+  <div id="saved" style="display:flex;flex-direction:column;gap:8px">${savedList()}</div>
   <h2>Cópia de segurança</h2>
-  <div style="display:flex;gap:8px"><button type="button" class="ghost" data-act="export">Exportar</button><label class="ghost">Importar<input type="file" id="import" accept=".json,application/json" hidden></label></div>`;
+  <div style="display:flex;gap:8px"><button type="button" class="ghost" data-act="export">Exportar</button><label class="ghost">Importar<input type="file" id="import" accept=".json,application/json" hidden></label></div>${shared ? shareCard() : ''}`;
 }
 
 function render() {
@@ -186,9 +289,14 @@ function render() {
     view.innerHTML = `<input type="search" id="q" class="field" placeholder="Buscar item" aria-label="Buscar item" value="${esc(query)}"><div id="list" style="display:flex;flex-direction:column;gap:8px">${shopList()}</div>`;
   } else view.innerHTML = tab === 'market' ? marketList() : addView();
   view.scrollTop = top;
+  if (shared && !ready) view.innerHTML = user === null && window.Cloud ? shareCard() : `<p class="empty">Conectando à lista compartilhada…</p>${shareMsg ? shareCard() : ''}`;
   document.querySelectorAll('nav button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.tab === tab));
+  renderBar();
+}
+
+function renderBar() {
   const list = data.items.filter((i) => i.checked), done = list.filter((i) => i.bought).length;
-  $('#bar').hidden = tab === 'add' || !list.length;
+  $('#bar').hidden = tab === 'add' || !list.length || (shared && !ready);
   $('#barText').textContent = tab === 'shop' ? (list.length === 1 ? '1 item na lista' : list.length + ' itens na lista') : done + ' de ' + list.length + ' no carrinho';
   $('#barBtn').textContent = tab === 'shop' ? 'Limpar seleção' : 'Finalizar compra';
 }
@@ -235,7 +343,7 @@ function saveItem() {
   const alts = draft.alts.map((a) => ({ name: a.name.trim(), photo: a.photo })).filter((a) => a.name || a.photo);
   if (alts.some((a) => !a.name)) { message = 'Dê um nome a cada alternativa.'; return; }
   const fields = { name, cat: draft.cat, unit: draft.unit, photo: draft.photo, alts };
-  if (draft.id) Object.assign(find(draft.id), fields);
+  if (draft.id && find(draft.id)) Object.assign(find(draft.id), fields);
   else data.items.push({ id: Date.now(), qty: 1, checked: false, bought: false, ...fields });
   message = name + (draft.id ? ' atualizado.' : ' cadastrado.');
   draft = { ...blank(), cat: draft.cat, unit: draft.unit };
@@ -253,7 +361,7 @@ function importData(file) {
   file.text().then((t) => {
     const d = JSON.parse(t);
     if (!Array.isArray(d.items) || !Array.isArray(d.cats)) throw new Error('formato');
-    if (!confirm(`Substituir os ${data.items.length} itens atuais pelos ${d.items.length} do arquivo?`)) return;
+    if (!confirm(`Substituir os ${data.items.length} itens atuais pelos ${d.items.length} do arquivo?${shared ? ' A troca vale para os dois celulares.' : ''}`)) return;
     data = {
       cats: d.cats.map(String),
       units: Array.isArray(d.units) ? d.units : [],
@@ -268,6 +376,26 @@ function importData(file) {
   }).catch(() => alert('Arquivo inválido.'));
 }
 
+const PHOTO_MAX = 250000;   // caracteres
+function jpeg(c) {
+  let q = 0.82, out = c.toDataURL('image/jpeg', q);
+  while (out.length > PHOTO_MAX && q > 0.4) out = c.toDataURL('image/jpeg', q -= 0.1);
+  return out;
+}
+function shrink(src) {
+  if (!src || src.length <= PHOTO_MAX) return Promise.resolve(src);
+  return new Promise((ok) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas'); c.width = c.height = Math.min(800, img.width);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      ok(jpeg(c));
+    };
+    img.onerror = () => ok('');
+    img.src = src;
+  });
+}
+
 /* reduz a foto para um quadrado de até 800 px, para ocupar pouco espaço */
 function readPhoto(file, slot) {
   const target = slot === 'main' ? draft : draft.alts[Number(slot)];
@@ -276,7 +404,7 @@ function readPhoto(file, slot) {
     const side = Math.min(img.width, img.height), size = Math.min(800, side);
     const c = document.createElement('canvas'); c.width = c.height = size;
     c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
-    target.photo = c.toDataURL('image/jpeg', 0.82);
+    target.photo = jpeg(c);
     URL.revokeObjectURL(url); render();
   };
   img.onerror = () => { URL.revokeObjectURL(url); alert('Não foi possível abrir essa imagem.'); };
@@ -297,6 +425,9 @@ $('#view').addEventListener('click', (e) => {
     [a.photo, above.photo] = [above.photo, a.photo];
   }
   if (act === 'export') return exportData();
+  if (act === 'login') return login();
+  if (act === 'join') return join();
+  if (act === 'logout') { if (confirm('Sair da conta neste aparelho?')) window.Cloud.logout(); return; }
   if (act === 'toggle') { i.checked = !i.checked; i.bought = false; save(); }
   if (act === 'buy') { i.bought = !i.bought; save(); }
   if (act === 'more') { i.qty++; save(); }
@@ -312,7 +443,7 @@ $('#view').addEventListener('click', (e) => {
   if (act === 'cancel') { draft = blank(); message = ''; }
   if (act === 'edit') { draft = { ...i, alts: i.alts.map((a) => ({ ...a })) }; message = ''; }
   if (act === 'remove') {
-    if (!confirm('Excluir ' + i.name + '?')) return;
+    if (!confirm('Excluir ' + i.name + '?' + (shared ? ' Vale para os dois celulares.' : ''))) return;
     data.items = data.items.filter((x) => x !== i);
     if (draft.id === i.id) draft = blank();
     save();
@@ -341,7 +472,7 @@ document.querySelector('nav').addEventListener('click', (e) => {
   tab = b.dataset.tab; message = ''; $('#view').scrollTop = 0; render(); $('#view').scrollTop = 0;
 });
 $('#barBtn').addEventListener('click', () => {
-  if (tab === 'shop') { if (!confirm('Limpar toda a lista?')) return; data.items.forEach(reset); }
+  if (tab === 'shop') { if (!confirm(shared ? 'Limpar toda a lista, nos dois celulares?' : 'Limpar toda a lista?')) return; data.items.forEach(reset); }
   else data.items.filter((i) => i.bought).forEach(reset);
   save(); render();
 });
@@ -350,6 +481,7 @@ $('#barBtn').addEventListener('click', () => {
   try { db = await openDb(); data = withUnits((await load()) || data); }
   catch (e) { alert('Este navegador não permitiu gravar dados no aparelho.'); }
   render();
+  window.Cloud?.onUser(onUser);
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
 })();
