@@ -70,6 +70,11 @@ nav button[aria-pressed="true"]{color:var(--strong);border-top-color:#FF7A00}
 .more{min-height:44px;margin-left:28px;padding:0 10px;border:0;background:none;color:var(--accent);font-size:14px;font-weight:600;text-align:left}
 .altform{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line3);border-radius:12px}
 #theme{margin-left:auto;width:44px;height:44px;flex:none;border:1px solid var(--line);border-radius:22px;background:none;color:var(--strong);display:flex;align-items:center;justify-content:center}
+.cathead{display:flex;align-items:center;gap:10px;min-height:52px;padding:0 14px;border:1px solid var(--line2);border-radius:14px;background:var(--card);text-align:left}
+.cathead>span:first-child,.catname{color:var(--strong)}
+.catname{flex:1;min-width:0;font-weight:700;text-transform:uppercase;letter-spacing:1px;font-size:14px;overflow-wrap:anywhere}
+.badge{padding:2px 8px;border-radius:10px;background:#FF7A00;color:#111;font-size:12px;font-weight:700;white-space:nowrap}
+.cathead .meta{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -95,6 +100,8 @@ const blank = () => ({ id: null, name: '', cat: 'Hortifruti', unit: 'unidade', p
 let data = { cats: ['Hortifruti','Mercearia','Laticínios','Carnes','Padaria','Bebidas','Limpeza','Higiene','Outros'], units: [...UNITS], items: [] };
 let tab = 'shop', query = '', draft = blank(), addingCat = false, addingUnit = false, message = '', db = null, bulk = '', bulkMsg = '';
 const openAlts = new Set();
+const openCats = new Set();   // categorias abertas na aba Comprar (começam fechadas)
+const az = (a, b) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base', numeric: true });
 
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -234,10 +241,13 @@ const altRows = (i) => `<div class="alts">${i.alts.map((a, n) => `<div class="al
 function shopList() {
   if (!data.items.length) return '<p class="empty">Nenhum item ainda. Comece pela aba Cadastro.</p>';
   const q = query.trim().toLowerCase();
-  const html = data.cats.map((c) => {
-    const list = data.items.filter((i) => i.cat === c && [i, ...i.alts].some((o) => o.name.toLowerCase().includes(q)));
+  const html = [...data.cats].sort(az).map((c) => {
+    const list = data.items.filter((i) => i.cat === c && [i, ...i.alts].some((o) => o.name.toLowerCase().includes(q))).sort((a, b) => az(a.name, b.name));
     if (!list.length) return '';
-    return `<h2>${esc(c)}</h2>` + list.map((i) => `<div><div class="row ${i.checked ? 'on' : ''}">${check(i, i.checked, 'toggle', 'Incluir')}${thumb(i)}${info(i, i.unit, 'toggle')}${i.checked ? `<button type="button" class="sq" data-act="less" data-id="${i.id}" aria-label="Diminuir quantidade">−</button><span class="qty">${i.qty}</span><button type="button" class="sq or" data-act="more" data-id="${i.id}" aria-label="Aumentar quantidade">+</button>` : ''}</div>${i.alts.length ? `<button type="button" class="more" data-act="alts" data-id="${i.id}" aria-expanded="${openAlts.has(i.id)}">${openAlts.has(i.id) ? '▾' : '▸'} ${i.alts.length === 1 ? '1 alternativa' : i.alts.length + ' alternativas'}</button>${openAlts.has(i.id) ? altRows(i) : ''}` : ''}</div>`).join('');
+    const open = q !== '' || openCats.has(c);   // na busca, mostra o que foi encontrado
+    const marked = list.filter((i) => i.checked).length;
+    const head = `<button type="button" class="cathead" data-act="opencat" data-id="${data.cats.indexOf(c)}" aria-expanded="${open}"><span aria-hidden="true">${open ? '▾' : '▸'}</span><span class="catname">${esc(c)}</span>${marked ? `<span class="badge">${marked} na lista</span>` : ''}<span class="meta">${list.length === 1 ? '1 item' : list.length + ' itens'}</span></button>`;
+    return head + (open ? list.map((i) => `<div><div class="row ${i.checked ? 'on' : ''}">${check(i, i.checked, 'toggle', 'Incluir')}${thumb(i)}${info(i, i.unit, 'toggle')}${i.checked ? `<button type="button" class="sq" data-act="less" data-id="${i.id}" aria-label="Diminuir quantidade">−</button><span class="qty">${i.qty}</span><button type="button" class="sq or" data-act="more" data-id="${i.id}" aria-label="Aumentar quantidade">+</button>` : ''}</div>${i.alts.length ? `<button type="button" class="more" data-act="alts" data-id="${i.id}" aria-expanded="${openAlts.has(i.id)}">${openAlts.has(i.id) ? '▾' : '▸'} ${i.alts.length === 1 ? '1 alternativa' : i.alts.length + ' alternativas'}</button>${openAlts.has(i.id) ? altRows(i) : ''}` : ''}</div>`).join('') : '');
   }).join('');
   return html || '<p class="empty">Nenhum item encontrado.</p>';
 }
@@ -461,6 +471,7 @@ $('#view').addEventListener('click', (e) => {
     [a.photo, above.photo] = [above.photo, a.photo];
   }
   if (act === 'export') return exportData();
+  if (act === 'opencat') { const c = data.cats[Number(el.dataset.id)]; openCats.has(c) ? openCats.delete(c) : openCats.add(c); }
   if (act === 'login') return login();
   if (act === 'join') return join();
   if (act === 'logout') { if (confirm('Sair da conta neste aparelho?')) window.Cloud.logout(); return; }
