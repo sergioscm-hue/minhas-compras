@@ -2,7 +2,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from 'firebase/auth';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc,
-  getDocFromServer, getDocsFromServer, onSnapshot, setDoc, updateDoc, deleteDoc, arrayUnion } from 'firebase/firestore';
+  getDocFromServer, getDocsFromServer, onSnapshot, setDoc, updateDoc, deleteDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 
 // Identificação do projeto (pública por natureza; o acesso é protegido pelo login e pelas regras do Firestore)
 const app = initializeApp({
@@ -38,6 +38,7 @@ window.Cloud = {
   },
   // só acrescenta: não apaga o que o outro aparelho criou
   addConfig: (cats, units) => setDoc(config, { ...(cats.length && { cats: arrayUnion(...cats) }), ...(units.length && { units: arrayUnion(...units) }) }, { merge: true }),
+  removeUnit: (u) => updateDoc(config, { units: arrayRemove(u) }),
   setItem: (i) => setDoc(item(i.id), i),
   updateItem: (id, fields) => updateDoc(item(id), fields),
   deleteItem: (id) => deleteDoc(item(id))

@@ -170,6 +170,7 @@ function receive(config, items) {
   store(data, 'data');   // cópia no aparelho
   const first = !ready;
   ready = true;
+  fixPenca();
   if (first) return render();
   // atualização vinda do outro aparelho: não desfaz o que está sendo digitado
   if (tab === 'add' && $('#saved')) { $('#saved').innerHTML = savedList(); $('#found').innerHTML = foundList(); return; }
@@ -395,6 +396,16 @@ function withUnits(d) {
   return d;
 }
 
+/* correção pontual de um rótulo digitado com maiúscula: Penca → penca */
+function fixPenca() {
+  if (!data.units.includes('Penca')) return;
+  data.units = [...new Set(data.units.map((u) => (u === 'Penca' ? 'penca' : u)))];
+  data.items.forEach((i) => { if (i.unit === 'Penca') i.unit = 'penca'; });
+  if (draft.unit === 'Penca') draft.unit = 'penca';
+  save();
+  if (shared) window.Cloud.removeUnit('Penca').catch(cloudFail);
+}
+
 function saveItem() {
   const name = draft.name.trim();
   if (!name) { message = 'Digite o nome do item.'; return; }
@@ -558,7 +569,7 @@ $('#theme').addEventListener('click', () => setTheme(!document.documentElement.d
 setTheme(document.documentElement.dataset.theme === 'light');
 
 (async () => {
-  try { db = await openDb(); data = withUnits((await load()) || data); }
+  try { db = await openDb(); data = withUnits((await load()) || data); if (!shared) fixPenca(); }
   catch (e) { alert('Este navegador não permitiu gravar dados no aparelho.'); }
   render();
   window.Cloud?.onUser(onUser);
