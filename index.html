@@ -77,11 +77,11 @@ nav button[aria-pressed="true"]{color:#FF7A00;border-top-color:#FF7A00}
 <div id="zoom" hidden role="dialog" aria-modal="true"></div>
 <script>
 'use strict';
-const UNITS = ['unidade','kg','litro','pacote','dúzia','caixa'];
+const UNITS = ['unidade','kg','litro','pacote','dúzia','caixa','vidro','lata','pote'];
 const PH = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>';
 const blank = () => ({ id: null, name: '', cat: 'Hortifruti', unit: 'unidade', photo: '' });
-let data = { cats: ['Hortifruti','Mercearia','Laticínios','Carnes','Padaria','Bebidas','Limpeza','Higiene','Outros'], items: [] };
-let tab = 'shop', query = '', draft = blank(), addingCat = false, message = '', db = null;
+let data = { cats: ['Hortifruti','Mercearia','Laticínios','Carnes','Padaria','Bebidas','Limpeza','Higiene','Outros'], units: [...UNITS], items: [] };
+let tab = 'shop', query = '', draft = blank(), addingCat = false, addingUnit = false, message = '', db = null;
 
 const $ = (s) => document.querySelector(s);
 const esc = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
@@ -148,7 +148,9 @@ function addView() {
     <span class="meta">Categoria</span>
     <div class="chips">${data.cats.map((c, n) => `<button type="button" class="chip ${draft.cat === c ? 'on' : ''}" data-act="cat" data-id="${n}" aria-pressed="${draft.cat === c}">${esc(c)}</button>`).join('')}<button type="button" class="chip new" data-act="newcat">+ Nova categoria</button></div>
     ${addingCat ? '<div style="display:flex;gap:8px"><input type="text" id="catName" class="field" placeholder="Ex.: Pet shop" aria-label="Nome da nova categoria"><button type="button" class="main-btn" style="padding:0 16px" data-act="addcat">Criar</button></div>' : ''}
-    <label class="lbl">Unidade<select id="unit" class="field">${UNITS.map((u) => `<option ${u === draft.unit ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
+    <span class="meta">Unidade</span>
+    <div class="chips">${data.units.map((u, n) => `<button type="button" class="chip ${draft.unit === u ? 'on' : ''}" data-act="unit" data-id="${n}" aria-pressed="${draft.unit === u}">${esc(u)}</button>`).join('')}<button type="button" class="chip new" data-act="newunit">+ Nova unidade</button></div>
+    ${addingUnit ? '<div style="display:flex;gap:8px"><input type="text" id="unitName" class="field" placeholder="Ex.: bandeja" aria-label="Nome da nova unidade"><button type="button" class="main-btn" style="padding:0 16px" data-act="addunit">Criar</button></div>' : ''}
     <button type="button" class="main-btn" data-act="save">${draft.id ? 'Salvar alterações' : 'Adicionar item'}</button>
     ${draft.id ? '<button type="button" class="ghost" style="flex:none" data-act="cancel">Cancelar edição</button>' : ''}
     ${message ? `<p id="msg" role="status">${esc(message)}</p>` : ''}
@@ -193,6 +195,21 @@ function addCat() {
   message = found ? 'Essa categoria já existe.' : 'Categoria ' + name + ' criada.';
 }
 
+function addUnit() {
+  const name = $('#unitName').value.trim();
+  if (!name) { message = 'Digite o nome da unidade.'; return; }
+  const found = data.units.find((u) => u.toLowerCase() === name.toLowerCase());
+  if (!found) { data.units.push(name); save(); }
+  draft.unit = found || name; addingUnit = false;
+  message = found ? 'Essa unidade já existe.' : 'Unidade ' + name + ' criada.';
+}
+
+/* completa dados gravados por versões anteriores, que não tinham lista de unidades */
+function withUnits(d) {
+  d.units = [...new Set([...UNITS, ...(d.units || []).map(String), ...d.items.map((i) => i.unit)])];
+  return d;
+}
+
 function saveItem() {
   const name = draft.name.trim();
   if (!name) { message = 'Digite o nome do item.'; return; }
@@ -200,7 +217,7 @@ function saveItem() {
   if (draft.id) Object.assign(find(draft.id), fields);
   else data.items.push({ id: Date.now(), qty: 1, checked: false, bought: false, ...fields });
   message = name + (draft.id ? ' atualizado.' : ' cadastrado.');
-  draft = { ...blank(), cat: draft.cat };
+  draft = { ...blank(), cat: draft.cat, unit: draft.unit };
   save();
 }
 
@@ -218,13 +235,14 @@ function importData(file) {
     if (!confirm(`Substituir os ${data.items.length} itens atuais pelos ${d.items.length} do arquivo?`)) return;
     data = {
       cats: d.cats.map(String),
+      units: Array.isArray(d.units) ? d.units : [],
       items: d.items.map((i, n) => ({
         id: Number(i.id) || Date.now() + n, name: String(i.name), cat: String(i.cat), unit: String(i.unit),
         photo: /^data:image\//.test(i.photo) ? i.photo : '', qty: Math.max(1, parseInt(i.qty, 10) || 1),
         checked: !!i.checked, bought: !!i.bought
       }))
     };
-    draft = blank(); save(); message = 'Cópia importada.'; render();
+    withUnits(data); draft = blank(); save(); message = 'Cópia importada.'; render();
   }).catch(() => alert('Arquivo inválido.'));
 }
 
@@ -255,6 +273,9 @@ $('#view').addEventListener('click', (e) => {
   if (act === 'cat') draft.cat = data.cats[Number(el.dataset.id)];
   if (act === 'newcat') { addingCat = !addingCat; message = ''; }
   if (act === 'addcat') addCat();
+  if (act === 'unit') draft.unit = data.units[Number(el.dataset.id)];
+  if (act === 'newunit') { addingUnit = !addingUnit; message = ''; }
+  if (act === 'addunit') addUnit();
   if (act === 'nophoto') draft.photo = '';
   if (act === 'save') saveItem();
   if (act === 'cancel') { draft = blank(); message = ''; }
@@ -275,7 +296,6 @@ $('#view').addEventListener('change', (e) => {
     if (t.dataset.act === 'toggle') { i.checked = t.checked; i.bought = false; } else i.bought = t.checked;
     save(); render();
   }
-  if (t.id === 'unit') draft.unit = t.value;
   if (t.id === 'photo' && t.files[0]) readPhoto(t.files[0]);
   if (t.id === 'import' && t.files[0]) importData(t.files[0]);
 });
@@ -295,7 +315,7 @@ $('#barBtn').addEventListener('click', () => {
 });
 
 (async () => {
-  try { db = await openDb(); data = (await load()) || data; }
+  try { db = await openDb(); data = withUnits((await load()) || data); }
   catch (e) { alert('Este navegador não permitiu gravar dados no aparelho.'); }
   render();
   navigator.storage?.persist?.();
